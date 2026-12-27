@@ -49,8 +49,10 @@ Acts as the network-wide DNS sinkhole, protecting devices from unwanted content,
 **Unbound:**
 A validating, recursive, and caching DNS resolver. Instead of handing your entire browsing history to an upstream provider (like Google 8.8.8.8), Unbound mathematically traverses the global internet hierarchy to find IP addresses independently.
 
-**Hyperlocal (Root Hints):**
-To accelerate resolution, the container is pre-packaged with the DNS Root Zone (`root.hints`). Unbound uses this local cache to contact the global root servers directly without needing a third party to locate them.
+**Hyperlocal (the root zone, RFC 8806):**
+Unbound holds a complete copy of the DNS root zone. No root server sees a question from your network, and invented endings are answered at once. The copy is checked with its signed checksum (ZONEMD, RFC 8976) and refreshed by itself. The root servers' addresses (`root.hints`) are only the way back when the copy is missing.
+
+**What still leaves your network:** for each new name, Unbound asks the servers of that domain directly, unencrypted, with no company in between that sees everything. Your internet provider can see these questions.
 
 ---
 
@@ -152,6 +154,7 @@ services:
       - SETGID
       - SETUID
       - SYS_NICE
+    pids_limit: 300
 
     ################################################################
     # Environment Variables                                        #

@@ -27,6 +27,14 @@ RUN apk upgrade --no-cache && \
 RUN wget -nv https://www.internic.net/domain/named.root -O /etc/unbound/root.hints && \
     grep -q 'A.ROOT-SERVERS.NET' /etc/unbound/root.hints
 
+# The whole root zone (hyperlocal, RFC 8806), so that the first start needs no root server either.
+# Unbound checks its checksum and signature (ZONEMD, RFC 8976) and refreshes it by itself
+RUN install -o unbound -g unbound -m755 -d /var/lib/unbound && \
+    wget -nv https://www.internic.net/domain/root.zone -O /var/lib/unbound/root.zone && \
+    grep -qE '^\.[[:space:]].*ZONEMD' /var/lib/unbound/root.zone && \
+    grep -qE '^com\.[[:space:]].*NS' /var/lib/unbound/root.zone && \
+    chown unbound:unbound /var/lib/unbound/root.zone
+
 # 4. UNBOUND CONFIGURATION, checked: a mistake stops the build
 COPY unbound-pihole.conf /etc/unbound/unbound.conf.d/pihole.conf
 RUN install -o unbound -g unbound -Dm755 -d /var/log/unbound && \
