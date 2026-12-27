@@ -22,7 +22,7 @@ q @127.0.0.1 example.com | grep -q 'flags:.* ad[; ]'; ok $? "a signed name is ch
 q @127.0.0.1 dnssec-failed.org | grep -q SERVFAIL; ok $? "a wrongly signed name is refused"
 q +tcp @127.0.0.1 example.org | grep -q NOERROR; ok $? "works over TCP"
 q @127.0.0.1 example.com | grep -q 'udp: 1232'; ok $? "answers stay within 1232 bytes"
-A=$(docker top $N -eo uid,args); echo "$A" | grep -qE '^ *1000 .*pihole-FTL no-daemon' && ! echo "$A" | grep -E '^ *0 ' | grep -qE 'pihole-FTL no-daemon$|unbound -d'; ok $? "Pi-hole and Unbound do not run as root" "$A"
+A=$(docker top $N -eo pid,uid,args); echo "$A" | grep -qE '^ *[0-9]+ +1000 .*pihole-FTL no-daemon' && ! echo "$A" | grep -E '^ *[0-9]+ +0 ' | grep -qE 'pihole-FTL no-daemon$|unbound -d'; ok $? "Pi-hole and Unbound do not run as root" "$A"
 
 echo "== temperature"
 curl -s http://127.0.0.1:8053/api/info/sensors | grep -q '"cpu_temp":61.375'; ok $? "Pi-hole picks the processor's sensor" "$(curl -s http://127.0.0.1:8053/api/info/sensors | head -c 400)"
@@ -48,11 +48,14 @@ if [ -n "$OLD" ]; then
   docker exec $N-old pihole-FTL --config dns.cnameRecords '["old.example.test,keep.example.test"]' >/dev/null; docker exec $N-old pihole-FTL --config dns.hosts '["10.1.2.3 keep.example.test"]' >/dev/null
   docker exec $N-old pihole deny blocked.example.test >/dev/null; docker exec $N-old pihole-FTL --config webserver.api.password 'Old-1' >/dev/null
   H=$(docker exec $N-old pihole-FTL --config webserver.api.pwhash); docker stop -t 30 $N-old >/dev/null
-  docker run -d --name $N "${RIGHTS[@]}" "${SET[@]:0:$((${#SET[@]} - 2))}" -v $N-up:/etc/pihole "$IMAGE" >/dev/null
+  docker run -d --name $N "${RIGHTS[@]}" "${SET[@]:0:$((${#SET[@]} - 2))}" -e FTLCONF_webserver_acl=+127.0.0.1 -v $N-up:/etc/pihole "$IMAGE" >/dev/null
   healthy $N; ok $? "the new image starts with the old data" "$(docker logs $N 2>&1 | tail -15)"
   [ "$(q +short @127.0.0.1 old.example.test | tail -1)" = 10.1.2.3 ]; ok $? "own names kept"
   [ "$(q +short @127.0.0.1 blocked.example.test)" = 0.0.0.0 ]; ok $? "own rules kept"
   [ "$(docker exec $N pihole-FTL --config webserver.api.pwhash)" = "$H" ] && [ -n "$H" ]; ok $? "password kept"
+  [ "$(docker exec $N curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/info/login)" = 200 ]; ok $? "website: open for the address in webserver.acl"
+  I=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $N); C=$(docker run --rm --entrypoint curl "$IMAGE" -s -m 5 -o /dev/null -w '%{http_code}' "http://$I/api/info/login"); [ "$C" != 200 ]; ok $? "website: closed for another container" "$C"
+  docker run --rm --entrypoint dig "$IMAGE" +short "@$I" keep.example.test | grep -q 10.1.2.3; ok $? "names: still answered for another container"
 fi
 docker run --rm --entrypoint sh "$IMAGE" -c 'pihole-FTL -vv | head -3; unbound -V | head -1; cat /etc/alpine-release'
 [ $BAD = 0 ] && echo "ALL TESTS PASSED" || echo "TESTS FAILED"; exit $BAD
