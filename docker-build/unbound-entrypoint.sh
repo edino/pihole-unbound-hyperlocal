@@ -1,20 +1,21 @@
 #!/bin/sh
+# Starts Unbound, then Pi-hole. Unbound is started again whenever it ends; the health check sees when it does not answer.
+CONF=/etc/unbound/unbound.conf.d/pihole.conf
 
-# Start unbound 
-echo "  [i] Starting Unbound"
-/usr/sbin/unbound -d -c /etc/unbound/unbound.conf.d/pihole.conf &
-# Get most recent process id for error checking
-UNBOUND_PID=$!
+(
+    while :; do
+        /usr/sbin/unbound -d -c "$CONF"
+        echo "  [!] Unbound ended (code $?), starting it again. Its log: /var/log/unbound/unbound.log"
+        sleep 2
+    done
+) &
 
-# Wait for a second and check if unbound is running
-sleep 1
-if [ -d "/proc/$UNBOUND_PID" ]; 
-then
-    echo "  [i] Unbound started successfully."
-else
-    echo "  [i] Unbound startup failed."
-    echo "  [i] Take a look at /var/log/unbound/unbound.log"
-fi
+i=0
+until dig +time=1 +tries=1 @127.0.0.1 -p 5335 localhost >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ "$i" -ge 10 ]; then echo "  [!] Unbound does not answer yet, Pi-hole starts anyway"; break; fi
+    sleep 1
+done
+[ "$i" -lt 10 ] && echo "  [i] Unbound answers"
 
-# Start pi-hole
 exec /usr/bin/start.sh
