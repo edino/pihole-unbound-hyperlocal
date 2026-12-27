@@ -20,14 +20,14 @@
 
 ## 📚 Navigation
 
-- [Acknowledgements](#acknowledgements)
-- [Introduction](#introduction)
-- [Prerequisites](#prerequisites)
-- [First Startup (Deployment)](#first-startup-deployment)
-  - [Testing the DNSSEC Chain](#testing-the-dnssec-chain)
-- [The Privacy Architecture (Unbound)](#the-privacy-architecture-unbound)
-- [DNS Problems (Host Resolution)](#dns-problems-host-resolution)
-- [Recommended Blocklists](#recommended-blocklists)
+- [Acknowledgements](#-acknowledgements)
+- [Introduction](#-introduction)
+- [Prerequisites](#️-prerequisites)
+- [First Startup (Deployment)](#-first-startup-deployment)
+  - [Testing the DNSSEC Chain](#-testing-the-dnssec-chain)
+- [The Privacy Architecture (Unbound)](#-the-privacy-architecture-unbound)
+- [DNS Problems (Host Resolution)](#️-dns-problems-host-resolution)
+- [Recommended Blocklists](#-recommended-blocklists)
 
 ---
 
