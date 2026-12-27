@@ -1,0 +1,74 @@
+name: build and test
+
+# Every pull request is built and tested on both kinds of processor. Only main is published, and only after its tests.
+on:
+  pull_request:
+  push:
+    branches: [ main ]
+    paths: [ "docker-build/**", "test/**", ".github/workflows/build.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ ubuntu-24.04, ubuntu-24.04-arm ]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: docker build --pull -t pihole-test docker-build
+      - name: Test, also as an update of the image of May 2026
+        run: test/test.sh pihole-test ghcr.io/edino/pihole-unbound-hyperlocal@sha256:ef0fc8bfaea394b1bebcb17c3a9392af2ee5d242dc3b5bca4c509c1a5cb7eacd
+
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Pi-hole's version and the number of this run: a tag that is never used twice
+      - name: Name the version
+        id: v
+        run: |
+          V=$(sed -n 's/^FROM pihole\/pihole:\([0-9.]*\)@.*/\1/p' docker-build/Dockerfile)
+          [ -n "$V" ] || { echo "no version in the Dockerfile"; exit 1; }
+          echo "tag=$V-r$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and publish
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./docker-build
+          platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/riscv64
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/pihole-unbound-hyperlocal:${{ steps.v.outputs.tag }}
+            ghcr.io/${{ github.repository_owner }}/pihole-unbound-hyperlocal:latest
+      - name: What to write in the stack
+        env:
+          LINE: ghcr.io/${{ github.repository_owner }}/pihole-unbound-hyperlocal:${{ steps.v.outputs.tag }}@${{ steps.push.outputs.digest }}
+        run: echo "\`$LINE\`" | tee -a "$GITHUB_STEP_SUMMARY"
