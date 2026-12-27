@@ -5,7 +5,7 @@ IMAGE=$1; OLD=${2:-}; W=$(mktemp -d); BAD=0; N=ph-test-$$
 trap 'docker rm -f $N $N-old >/dev/null 2>&1; docker volume rm $N $N-up >/dev/null 2>&1' EXIT
 ok() { if [ "$1" = 0 ]; then echo "ok    $2"; else echo "FAIL  $2"; BAD=1; shift 2; [ $# -gt 0 ] && echo "      $*"; fi; }
 # The rights and settings recommended in README.md
-RIGHTS=(--cap-drop ALL); for c in CHOWN DAC_OVERRIDE FOWNER KILL NET_BIND_SERVICE SETFCAP SETGID SETUID SYS_NICE; do RIGHTS+=(--cap-add "$c"); done
+RIGHTS=(--cap-drop ALL); for c in CHOWN DAC_OVERRIDE FOWNER KILL NET_BIND_SERVICE SETFCAP SETGID SETUID SYS_NICE; do RIGHTS+=(--cap-add "$c"); done; RIGHTS+=(--pids-limit 300)
 SET=(-e TZ=Europe/Lisbon -e FTLCONF_dns_upstreams=127.0.0.1#5335 -e FTLCONF_dns_dnssec=true -e FTLCONF_dns_listeningMode=ALL -e FTLCONF_webserver_port=80
   -e FTLCONF_webserver_interface_theme=default-dark -e FTLCONF_ntp_sync_active=false -e FTLCONF_ntp_ipv4_active=false -e FTLCONF_ntp_ipv6_active=false -e FTLCONF_webserver_api_password=)
 # Two pretend sensors: the mainboard must not be taken for the processor
@@ -21,6 +21,7 @@ docker logs $N 2>&1 | grep -q 'is unknown'; [ $? = 1 ]; ok $? "Pi-hole knows eve
 q @127.0.0.1 example.com | grep -q 'flags:.* ad[; ]'; ok $? "a signed name is checked (DNSSEC)"
 q @127.0.0.1 dnssec-failed.org | grep -q SERVFAIL; ok $? "a wrongly signed name is refused"
 q +tcp @127.0.0.1 example.org | grep -q NOERROR; ok $? "works over TCP"
+for a in 127.0.0.1 10.1.2.3 172.16.1.1 192.168.2.1 100.64.1.1; do [ -z "$(q +short @127.0.0.1 $a.nip.io)" ] || break; done && [ -n "$(q +short @127.0.0.1 9.9.9.9.nip.io)" ]; ok $? "a public name cannot point into the home network" "$a"
 q @127.0.0.1 example.com | grep -q 'udp: 1232'; ok $? "answers stay within 1232 bytes"
 A=$(docker top $N -eo pid,uid,args); echo "$A" | grep -qE '^ *[0-9]+ +1000 .*pihole-FTL no-daemon' && ! echo "$A" | grep -E '^ *[0-9]+ +0 ' | grep -qE 'pihole-FTL no-daemon$|unbound -d'; ok $? "Pi-hole and Unbound do not run as root" "$A"
 

@@ -152,6 +152,7 @@ services:
       - SETGID
       - SETUID
       - SYS_NICE
+    pids_limit: 300
 
     ################################################################
     # Environment Variables                                        #
