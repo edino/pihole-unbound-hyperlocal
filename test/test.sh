@@ -22,7 +22,7 @@ q @127.0.0.1 example.com | grep -q 'flags:.* ad[; ]'; ok $? "a signed name is ch
 q @127.0.0.1 dnssec-failed.org | grep -q SERVFAIL; ok $? "a wrongly signed name is refused"
 q +tcp @127.0.0.1 example.org | grep -q NOERROR; ok $? "works over TCP"
 q @127.0.0.1 example.com | grep -q 'udp: 1232'; ok $? "answers stay within 1232 bytes"
-[ "$(docker exec $N ps -o user,args | grep -c '^pihole.*pihole-FTL no-daemon')" -ge 1 ]; ok $? "Pi-hole does not run as root" "$(docker exec $N ps -o user,args)"
+A=$(docker top $N -eo uid,args); echo "$A" | grep -qE '^ *1000 .*pihole-FTL no-daemon' && ! echo "$A" | grep -E '^ *0 ' | grep -qE 'pihole-FTL no-daemon$|unbound -d'; ok $? "Pi-hole and Unbound do not run as root" "$A"
 
 echo "== temperature"
 curl -s http://127.0.0.1:8053/api/info/sensors | grep -q '"cpu_temp":61.375'; ok $? "Pi-hole picks the processor's sensor" "$(curl -s http://127.0.0.1:8053/api/info/sensors | head -c 400)"
@@ -35,8 +35,8 @@ fi
 
 echo "== trouble"
 docker exec $N healthcheck.sh; ok $? "health check passes"
-docker exec $N killall -9 unbound; sleep 6; q @127.0.0.1 iana.org | grep -q NOERROR; ok $? "Unbound killed: it comes back by itself"
-docker exec $N killall -STOP unbound; docker exec $N healthcheck.sh >/dev/null; [ $? != 0 ]; ok $? "Unbound hangs: the health check says so"; docker exec $N killall -CONT unbound
+U1=$(docker exec $N pidof unbound); docker exec $N kill -9 "$U1"; sleep 6; U2=$(docker exec $N pidof unbound); [ -n "$U2" ] && [ "$U1" != "$U2" ] && q @127.0.0.1 iana.org | grep -q NOERROR; ok $? "Unbound killed: it comes back by itself"
+docker exec $N kill -STOP "$U2"; docker exec $N healthcheck.sh >/dev/null; [ $? != 0 ]; ok $? "Unbound hangs: the health check says so"; docker exec $N kill -CONT "$U2"
 docker exec $N sh -c "$(docker exec $N crontab -l | grep updateGravity | cut -d' ' -f6-)"; docker exec $N grep -qi 'Building tree\|Done' /var/log/pihole/pihole_updateGravity.log; ok $? "the weekly list update works with these rights" "$(docker exec $N tail -5 /var/log/pihole/pihole_updateGravity.log)"
 T=$SECONDS; docker stop -t 30 $N >/dev/null; [ $((SECONDS - T)) -lt 20 ] && [ "$(docker inspect -f '{{.State.ExitCode}}' $N)" = 0 ]; ok $? "stops cleanly" "$((SECONDS - T)) s, code $(docker inspect -f '{{.State.ExitCode}}' $N)"
 docker start $N >/dev/null; healthy $N; ok $? "starts again"; docker rm -f $N >/dev/null
