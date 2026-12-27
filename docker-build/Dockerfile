@@ -1,10 +1,11 @@
 # ==============================================================================
 # LAZARUS HOMELAB - ENTERPRISE DNS IMAGE
 # Core: Pi-hole v6 + Unbound Hyperlocal
-# Architecture: Multi-Arch (linux/amd64, linux/arm64)
+# Architecture: Multi-Arch (linux/amd64, linux/arm64, linux/arm/v7, linux/riscv64)
 # ==============================================================================
 
-FROM pihole/pihole:latest
+# Official version, fixed. Dependabot opens a pull request for each new one; its tests must pass before it is published
+FROM pihole/pihole:2026.12.0@sha256:dfc42061ef48df869b8ac128ff7a5d4af021d113419ac1458995f100f870d026
 
 # 1. OCI IMAGE METADATA (ITIL Asset Management)
 LABEL org.opencontainers.image.source="https://github.com/edino/pihole-unbound-hyperlocal"
@@ -12,7 +13,7 @@ LABEL org.opencontainers.image.description="Lazarus Homelab Enterprise DNS - Pi-
 LABEL maintainer="Edino De Souza Carvalho"
 
 # 2. PACKAGE INJECTION
-RUN apk update && apk upgrade --no-cache && \
+RUN apk upgrade --no-cache && \
     apk add --no-cache \
     unbound \
     unbound-libs \
@@ -22,31 +23,26 @@ RUN apk update && apk upgrade --no-cache && \
     sqlite \
     bind-tools
 
-# 3. UNBOUND CORE CONFIGURATION
+# 3. DNS ROOT HINTS
+RUN wget -nv https://www.internic.net/domain/named.root -O /etc/unbound/root.hints && \
+    grep -q 'A.ROOT-SERVERS.NET' /etc/unbound/root.hints
+
+# 4. UNBOUND CONFIGURATION, checked: a mistake stops the build
 COPY unbound-pihole.conf /etc/unbound/unbound.conf.d/pihole.conf
-COPY 99-edns.conf /etc/dnsmasq.d/99-edns.conf
+RUN install -o unbound -g unbound -Dm755 -d /var/log/unbound && \
+    unbound-checkconf /etc/unbound/unbound.conf.d/pihole.conf
 
-# 4. LAZARUS TCP FORTIFICATION
-#RUN printf 'server:\n  incoming-num-tcp: 1024\n  do-tcp: yes\n  tcp-idle-timeout: 30000\n' > /etc/unbound/unbound.conf.d/99-tcp-fix.conf
-#Change was made directly into the unbound-pihole.conf.
+# 5. TEMPERATURE IN THE SIDE BAR: own file, one line in Pi-hole's page. Stops the build when it no longer fits
+COPY --chmod=0644 temperature.js /var/www/html/admin/scripts/js/temperature.js
+COPY --chmod=0755 add-temperature.sh /tmp/add-temperature.sh
+RUN /tmp/add-temperature.sh && rm /tmp/add-temperature.sh
 
-# 5. UI THERMAL PATCH
-RUN sed -i 's|<p>Status</p>||g' /var/www/html/admin/scripts/lua/sidebar.lp && \
-    sed -i '/id="temperature"/d' /var/www/html/admin/scripts/lua/sidebar.lp && \
-    sed -i 's|<div class="pull-left info">|<div class="pull-left info">\n                    <p>Status</p>\n                    <span id="temperature"><i class="fa-solid fa-fw fa-temperature-three-quarters text-green-light"></i>\&nbsp;\&nbsp;Temp: <%= string.format("%.1f°C", tonumber(io.open("/sys/class/thermal/thermal_zone0/temp"):read("*a")) / 1000) %></span><br/>|' /var/www/html/admin/scripts/lua/sidebar.lp
-
-# 6. DNS ROOT HINTS
-RUN wget -S https://www.internic.net/domain/named.root -O /etc/unbound/root.hints
-
-# 7. LOGGING & PERMISSIONS
-RUN install -o unbound -g unbound -Dm755 -d /var/log/unbound
-
-# 8. LIFECYCLE MANAGEMENT
+# 6. LIFECYCLE MANAGEMENT
 COPY --chmod=0755 unbound-entrypoint.sh /usr/bin/unbound-entrypoint.sh
+COPY --chmod=0755 healthcheck.sh /usr/bin/healthcheck.sh
 
-# 9. SELF-HEALING HEALTHCHECK (ITIL Service Availability)
-# This checks if DNS is responding every 60 seconds.
-HEALTHCHECK --interval=60s --timeout=10s --start-period=30s \
-    CMD dig +short +norecurse @127.0.0.1 pi.hole || exit 1
+# 7. HEALTHCHECK (ITIL Service Availability): Pi-hole and Unbound
+HEALTHCHECK --interval=60s --timeout=15s --start-period=60s --start-interval=5s \
+    CMD healthcheck.sh
 
 ENTRYPOINT ["unbound-entrypoint.sh"]

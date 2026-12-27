@@ -1,0 +1,14 @@
+# Opens a pull request when Pi-hole or a used GitHub action has a new version. build.yml tests it; merging publishes it.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /docker-build
+    schedule:
+      interval: daily
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: [ "*" ]

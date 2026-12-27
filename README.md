@@ -12,7 +12,7 @@
 > *Read upstream docs: [Docker Pi-hole v6](https://github.com/pi-hole/docker-pi-hole)*
 
 ### The Hardened Upgrades
-* **Layer 2 Privacy:** Native integration of RFC 7816 (QNAME Minimisation) and RFC 8020 (NXDOMAIN Hardening).
+* **Layer 2 Privacy:** Native integration of RFC 9156 (QNAME Minimisation) and RFC 8020 (NXDOMAIN Hardening).
 * **TCP Fortification:** Injected `incoming-num-tcp: 1024` and `tcp-idle-timeout: 30000` to prevent Pi-hole/FTL and Unbound from clashing over dropped connections.
 * **Decentralized Recursion:** Fully independent DNS resolution. We do not use Cloudflare or Google. We query the Global Root Servers directly, but obfuscate the payload to prevent tracking.
 
@@ -55,7 +55,7 @@ To accelerate resolution, the container is pre-packaged with the DNS Root Zone (
 ---
 
 ## 🛠️ Prerequisites
-- An AMD64/x86_64 host node.
+- An AMD64 or ARM64 host node (tested on both; images for ARMv7 and RISC-V are built, not tested).
 - [Docker Engine](https://docs.docker.com/get-docker/) & Docker Compose.
 - An existing Docker external network (e.g., `pihole_default`) managed by a Reverse Proxy (e.g., Traefik).
 
@@ -68,7 +68,7 @@ To deploy the hardened image, execute the following steps on your host machine.
 ### 1. Directory Preparation
 Create the persistent volume paths on the host to ensure Pi-hole retains its database across container reboots.
 ```bash
-mkdir -p /opt/docker/pihole/etc/{dnsmasq.d,pihole}
+mkdir -p /opt/docker/pihole/etc/pihole
 sudo chown -R 1000:1000 /opt/docker/pihole
 ```
 
@@ -92,7 +92,8 @@ services:
     ################################################################
     # Image Configuration                                          #
     ################################################################
-    image: ghcr.io/<your-username>/pihole-unbound-hyperlocal:latest 
+    # A fixed version: the newest tag is on the package page of this repository
+    image: ghcr.io/edino/pihole-unbound-hyperlocal:<version>
     
     ################################################################
     # Container Identity                                           #
@@ -134,63 +135,45 @@ services:
     # Volumes (Persistent Data)                                    #
     ################################################################
     volumes: 
-      - "/opt/docker/pihole/etc/dnsmasq.d:/etc/dnsmasq.d" 
       - "/opt/docker/pihole/etc/pihole:/etc/pihole" 
 
     ################################################################
     # Security Permissions                                         #
     ################################################################
-    cap_add: 
-      - NET_ADMIN         # Required for network stack management.
-      - CAP_SYS_TIME      # Allows container to adjust system time for DNSSEC validation.
-      - CAP_SYS_NICE      # Allows Unbound to set process priority for performance.
-      - CHOWN             # Allows changing file ownership inside the container.
-      - NET_BIND_SERVICE  # Allows binding to privileged ports (<1024).
-      - NET_RAW           # Allows use of raw sockets for network probing.
-      - SETGID            # Allows setting arbitrary group IDs for security context.
-      - SETUID            # Allows setting arbitrary user IDs for security context.
+    cap_drop:
+      - ALL
+    cap_add:                # Only what it needs, tested. DHCP in Pi-hole also needs NET_ADMIN and NET_RAW.
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL                # Clean stop.
+      - NET_BIND_SERVICE    # Port 53.
+      - SETFCAP
+      - SETGID
+      - SETUID
+      - SYS_NICE
 
     ################################################################
     # Environment Variables                                        #
     ################################################################
     environment:
-      # --- System & Permissions ---
-      - PUID=1000 # Map to your standard user account
-      - PGID=1000 # Map to your standard user group
+      # Pi-hole reads only TZ, PIHOLE_UID, PIHOLE_GID and FTLCONF_* here. Unbound is set in docker-build/unbound-pihole.conf.
       - TZ=<Your/Timezone> # e.g., America/New_York
-      - S6_KEEP_ENV=1 # Preserves environment variables through init stages
-      - S6_BEHAVIOUR_IF_STAGE2_FAILS=2 
-      - S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 
-
-      # --- Web Interface & API ---
-      - FTLCONF_webserver_port=80 
-      - FTLCONF_webserver_api_theme=default-dark 
-      - TEMPERATUREUNIT=c 
-      - FTLCONF_webserver_api_app_sudo=true 
-
-      # --- DNS Core Logic ---
-      - FTLCONF_dns_upstreams=127.0.0.1#5335 # Forwards Pi-hole to internal Unbound
-      - DNSMASQ_USER=pihole 
-      - FTLCONF_dns_dnssec=true 
-      - FTLCONF_dns_domainNeeded=true 
-      - FTLCONF_dns_bogusPriv=true 
-      - FTLCONF_dns_listeningMode=all 
-
-      # --- FTL Database & Cache Optimization ---
-      - FTL_CMD=no-daemon 
-      - FTLCONF_database_maxDBdays=7 
-      - FTLCONF_database_DBinterval=90 
-      - FTLCONF_dns_cache_size=10000 
-
-      # --- Unbound Performance Tuning ---
-      - UNBOUND_VERBOSITY=3 
-      - UNBOUND_NUM_THREADS=4 
-      - UNBOUND_SO_RCVBUF=512m 
-      - UNBOUND_MSG_CACHE_SIZE=512m 
-      - UNBOUND_RRSET_CACHE_SIZE=512m 
-
-      # --- TCP Connection Fortification ---
-      - FTLCONF_misc_tcp_timeout=0 
+      - FTLCONF_webserver_port=80
+      - FTLCONF_webserver_interface_theme=default-dark
+      - FTLCONF_webserver_api_temp_limit=75 # The temperature turns red above this
+      - FTLCONF_dns_upstreams=127.0.0.1#5335 # Unbound, in the same container
+      - FTLCONF_dns_dnssec=true
+      - FTLCONF_dns_domainNeeded=true
+      - FTLCONF_dns_bogusPriv=true
+      - FTLCONF_dns_listeningMode=ALL
+      - FTLCONF_dns_cache_size=10000
+      - FTLCONF_database_maxDBdays=7
+      - FTLCONF_database_DBinterval=90
+      # The host keeps its own clock
+      - FTLCONF_ntp_sync_active=false
+      - FTLCONF_ntp_ipv4_active=false
+      - FTLCONF_ntp_ipv6_active=false
 
     ################################################################
     # Logging Policies                                             #
@@ -230,6 +213,18 @@ docker compose logs -f
 
 ---
 
+### 🌡️ Temperature
+
+The side bar shows the processor temperature (`docker-build/temperature.js`). Pi-hole measures it itself; red means above `webserver.api.temp.limit`.
+`docker-build/add-temperature.sh` adds one line to Pi-hole's page while the image is built. **When an official update changes that page, the build stops** and the published image stays as it is:
+look at the new `scripts/lua/sidebar.lp`, change `place=` in that script, and push.
+
+### 🔄 New versions
+
+1. Dependabot opens a pull request when Pi-hole has a new version.
+2. `test/test.sh` runs on it with real containers, on AMD64 and ARM64: names, DNSSEC, temperature, a crashed and a hanging Unbound, an update with old data. Nothing is published yet.
+3. Merge it when it is green. The image gets a tag that is never used twice, such as `2026.12.0-r3`, and `latest`. The run's summary shows the line for the compose file.
+
 ### 🧪 Testing the DNSSEC Chain
 Ensure Unbound is properly resolving and cryptographically validating domains. Execute these commands inside the container:
 
@@ -254,8 +249,8 @@ This fork natively bakes **Layer 2 Protocol Privacy** directly into the image vi
 
 Because pure DNS recursion requires contacting global root servers over plain text UDP (Port 53), mathematical encryption is impossible without using a centralized upstream provider. To maintain decentralization *and* privacy, this image uses:
 
-1.  **QNAME Minimisation (RFC 7816):** Unbound strips the subdomains from outgoing queries. The global `.com` server never learns you are looking for `app.example.com`; it only learns you are looking for the `example` nameservers.
-2.  **EDNS Client Subnet Stripping:** Drops any ECS metadata, preventing authoritative servers from fingerprinting your local network subnet.
+1.  **QNAME Minimisation (RFC 9156):** Unbound strips the subdomains from outgoing queries. The global `.com` server never learns you are looking for `app.example.com`; it only learns you are looking for the `example` nameservers.
+2.  **No EDNS Client Subnet:** Unbound does not send ECS data, preventing authoritative servers from fingerprinting your local network subnet.
 3.  **NXDOMAIN Hardening (RFC 8020):** Halts aggressive subdomain probing if the parent domain is cryptographically proven not to exist.
 
 ---
